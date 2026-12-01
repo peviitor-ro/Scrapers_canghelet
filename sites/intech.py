@@ -4,16 +4,23 @@
 
 from A_OO_get_post_soup_update_dec import update_peviitor_api, DEFAULT_HEADERS
 from L_00_logo import update_logo
+import re
 import requests
 import unicodedata
 from bs4 import BeautifulSoup
 from _county import get_county
+
+CAREER_URLS = (
+    'https://www.in-tech.com/en/career/jobs',
+    'https://in-tech.com/karriere/jobs',
+)
 
 ROMANIAN_CITIES = {
     'brasov': 'Brasov',
     'bucuresti': 'Bucuresti',
     'bucharest': 'Bucuresti',
     'bukarest': 'Bucuresti',
+    'sibiu': 'Sibiu',
 }
 
 
@@ -28,45 +35,46 @@ def get_all_jobs():
     and collects data from intech API.
     """
 
-    response = requests.get(
-        'https://www.in-tech.com/en/career/jobs', headers=DEFAULT_HEADERS)
-    soup = BeautifulSoup(response.text, 'lxml')
-
     list_of_jobs = []
-    jobs = soup.find_all(
-        'div', class_='mt-0.5 bg-white px-standard-s py-standard-xs sm:px-standard-m sm:py-standard-s')
+    seen_links = set()
 
-    for job in jobs:
-        try:
-            link = 'https://www.in-tech.com' + job.find('a').get('href')
-        except Exception:
-            link = None
+    for url in CAREER_URLS:
+        response = requests.get(url, headers=DEFAULT_HEADERS, timeout=30)
+        soup = BeautifulSoup(response.text, 'lxml')
 
-        if link is not None and ('jobs/' in link or 'carrers/jobs/' in link):
-            try:
-                title = job.find('a').text.strip()
-            except Exception:
-                title = None
+        jobs = soup.find_all(
+            'div', class_='mt-0.5 bg-white px-standard-s py-standard-xs sm:px-standard-m sm:py-standard-s')
+
+        for job in jobs:
+            link_tag = job.find('a', href=True)
+            if link_tag is None:
+                continue
+
+            href = link_tag['href']
+            link = href if href.startswith('http') else 'https://www.in-tech.com' + href
+            if 'jobs/' not in link or link in seen_links:
+                continue
+
+            title = link_tag.get_text(strip=True)
             if not title:
                 continue
-            cities = []
-            locations = []
-            try:
-                locations += job.find(
-                    'div', class_='m-1 flex flex-row items-center rounded bg-gray-100 p-1 px-2').text.strip().split(', ')
-            except Exception:
-                pass
-            locations += (job.get('data-location') or '').split(',')
 
+            cities = []
+            locations = (job.get('data-location') or '').split(',')
+            job_text = normalize(job.get_text(' ', strip=True))
             for city in locations:
                 canonical_city = ROMANIAN_CITIES.get(normalize(city.strip()))
                 if canonical_city and canonical_city not in cities:
+                    cities.append(canonical_city)
+            for city_key, canonical_city in ROMANIAN_CITIES.items():
+                if re.search(r'\b' + re.escape(city_key) + r'\b', job_text) and canonical_city not in cities:
                     cities.append(canonical_city)
 
             if not cities and 'romania' in normalize(job.get('data-country') or ''):
                 cities.append('Bucuresti')
 
             if cities:
+                seen_links.add(link)
                 list_of_jobs.append({
                     "job_title": title,
                     "company": "intech",
